@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>地圖投影實驗室 Map Projections｜麥卡托・莫爾威特・羅賓森與 Tissot 變形</title>
+<style>
+:root{--bg:#0b1220;--panel:#131e33;--panel2:#1b2a47;--ink:#eaf1ff;--mut:#9db2d4;--acc:#ffb454;--acc2:#5fd0c5;--bad:#ff7a8a;--line:#2a3d63}
+*{box-sizing:border-box}html,body{margin:0;padding:0}
+body{background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;line-height:1.55}
+header{padding:20px 16px 6px;max-width:1180px;margin:0 auto}
+h1{font-size:clamp(22px,4.5vw,34px);margin:0 0 4px}
+.sub{color:var(--mut);margin:0 0 6px;font-size:15px}
+main{max-width:1180px;margin:0 auto;padding:10px 16px 24px;display:grid;grid-template-columns:1fr;gap:14px}
+@media(min-width:920px){main{grid-template-columns:minmax(0,1fr) 320px}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+canvas{display:block;width:100%;height:auto;border-radius:10px;background:#0e2a44;touch-action:manipulation;cursor:crosshair}
+#map{aspect-ratio:16/10}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:var(--mut);margin-top:8px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0 2px}
+button,select{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:9px 12px;font-size:15px;cursor:pointer;min-height:42px}
+button:hover,select:hover{border-color:var(--acc)}
+button[aria-pressed="true"]{background:var(--acc2);color:#06251f;border-color:var(--acc2);font-weight:700}
+label.ctl{display:block;font-size:14px;color:var(--mut);margin:12px 0 2px}
+label.ctl b{color:var(--ink);float:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc);height:32px}
+.chk{display:flex;gap:8px;align-items:center;font-size:15px;padding:6px 0;cursor:pointer}
+.chk input{width:20px;height:20px;accent-color:var(--acc2)}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.stat{background:var(--panel2);border-radius:10px;padding:8px 10px}
+.stat .k{font-size:12px;color:var(--mut)}.stat .v{font-size:18px;font-weight:700;font-variant-numeric:tabular-nums}
+#readout{font-size:15px;min-height:24px;color:var(--acc2);font-weight:600}
+.note{font-size:13.5px;color:var(--mut)}
+h2{font-size:17px;margin:4px 0 8px}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+td,th{border-bottom:1px solid var(--line);padding:5px 4px;text-align:left}
+footer{max-width:1180px;margin:0 auto;padding:0 16px 34px;color:var(--mut);font-size:13px}
+</style>
+</head>
+<body>
+<header>
+<h1>🗺️ 地圖投影實驗室</h1>
+<p class="sub">把球面攤成平面必然變形——差別只在犧牲什麼：面積、角度、距離還是形狀。切換八種投影，觀察經緯線網與 Tissot 指示圓如何被拉扯；點按地圖任一點，讀出該處的局部比例尺變形。</p>
+</header>
+<main>
+<section class="card">
+<div class="row" style="margin-top:0" id="projBtns" role="group" aria-label="投影選擇"></div>
+<canvas id="map" width="960" height="600"></canvas>
+<div class="legend">
+<span>🟩 簡化海岸線（手繪粗略多邊形，非精確地理資料）</span>
+<span>🔵 經緯線網（每 15°）</span>
+<span>🟠 Tissot 指示圓（球面上等大的小圓，變形後成橢圓）</span>
+<span>📍 點按位置</span>
+</div>
+<p id="readout">點按地圖，查看該點經緯度與局部變形。</p>
+<div class="stats">
+<div class="stat"><div class="k">緯度 / 經度</div><div class="v" id="stLatLon">—</div></div>
+<div class="stat"><div class="k">面積比例尺（1＝無變形）</div><div class="v" id="stArea">—</div></div>
+<div class="stat"><div class="k">最大 / 最小線比例尺 a / b</div><div class="v" id="stAB">—</div></div>
+<div class="stat"><div class="k">最大角度變形</div><div class="v" id="stAng">—</div></div>
+</div>
+</section>
+<aside class="card">
+<h2>控制</h2>
+<label class="ctl" for="selProj">投影 Projection</label>
+<select id="selProj" style="width:100%"></select>
+<label class="ctl" for="rngLon">中心經度 λ₀ <b id="valLon">121°</b></label>
+<input type="range" id="rngLon" min="-180" max="180" step="1" value="121">
+<label class="ctl" for="rngLat">中心緯度 φ₀（方位類投影）<b id="valLat">24°</b></label>
+<input type="range" id="rngLat" min="-80" max="80" step="1" value="24">
+<label class="chk"><input type="checkbox" id="chkCoast" checked> 簡化海岸線</label>
+<label class="chk"><input type="checkbox" id="chkGraticule" checked> 經緯線網</label>
+<label class="chk"><input type="checkbox" id="chkTissot" checked> Tissot 指示圓</label>
+<div class="row">
+<button id="btnTaiwan">📍 以台灣為中心</button>
+<button id="btnReset">↺ 重設</button>
+</div>
+<h2 style="margin-top:16px">這種投影保留什麼？</h2>
+<p class="note" id="projInfo"></p>
+<table>
+<tr><th>投影</th><th>保留</th><th>典型用途</th></tr>
+<tr><td>麥卡托</td><td>角度（正形）</td><td>航海、網路地圖</td></tr>
+<tr><td>等距圓柱</td><td>經緯線等距</td><td>資料網格</td></tr>
+<tr><td>莫爾威特</td><td>面積</td><td>全球統計圖</td></tr>
+<tr><td>羅賓森</td><td>折衷（近似式）</td><td>世界地圖出版</td></tr>
+<tr><td>方位等距</td><td>自中心距離/方位</td><td>航程、地震</td></tr>
+<tr><td>正射</td><td>視覺真實感</td><td>地球儀視角</td></tr>
+<tr><td>球心（gnomonic）</td><td>大圓成直線</td><td>最短航線規劃</td></tr>
+<tr><td>正弦</td><td>面積</td><td>遙測、統計</td></tr>
+</table>
+<p class="note">Tissot 橢圓由投影函數的數值 Jacobian（奇異值 a、b）計算：a＝b 時局部形狀不變（正形），a·b＝1 時面積不變。圓本身以球面等距小圓（半徑 7°）的像繪製。</p>
+</aside>
+</main>
+<footer>
+<p><b>免責聲明 Disclaimer：</b>本頁為非營利教育用途的互動示範。海岸線為手繪簡化多邊形、羅賓森投影採標準係數表插值的近似式、球面模型未計地球扁率；結果不得用於航行、測量或任何專業用途。所有計算皆在本機瀏覽器完成，不蒐集任何資料。</p>
+</footer>
+<script>
+"use strict";
+const D2R=Math.PI/180, R2D=180/Math.PI;
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+function normalizeLon(lon){let l=((lon+180)%360+360)%360-180;return l===-180?180:l;}
+
+/* Robinson coefficient table (5° steps), standard published values */
+const ROB_X=[1.0000,.9986,.9954,.9900,.9822,.9730,.9600,.9427,.9216,.8962,.8679,.8350,.7986,.7597,.7186,.6732,.6213,.5722,.5322];
+const ROB_Y=[0,.0620,.1240,.1860,.2480,.3100,.3720,.4340,.4958,.5571,.6176,.6769,.7346,.7903,.8435,.8936,.9394,.9761,1.0000];
+function robInterp(tab,absLat){
+  const t=clamp(absLat,0,90)/5, i=Math.min(17,Math.floor(t)), f=t-i;
+  return tab[i]*(1-f)+tab[i+1]*f;
+}
+function mollTheta(phi){ /* solve 2θ+sin2θ = π·sinφ (Newton) */
+  const s=Math.sin(phi);
+  if(Math.abs(Math.abs(s)-1)<1e-12)return Math.sign(s)*Math.PI/2;
+  let th=Math.asin(clamp(2*s/Math.PI,-1,1));
+  for(let i=0;i<12;i++){
+    const f=2*th+Math.sin(2*th)-Math.PI*s, d=2+2*Math.cos(2*th);
+    if(Math.abs(d)<1e-12)break;
+    const step=f/d; th-=step;
+    if(Math.abs(step)<1e-13)break;
+  }
+  return th;
+}
+
+/* Forward projections: (lat,lon,lon0,lat0) degrees -> {x,y,visible} unit sphere.
+   Azimuthal family uses (lon0,lat0) as centre; cylindrical/pseudocylindrical
+   use lon0 as central meridian (lat0 ignored). */
+const PROJECTIONS={
+  mercator:{name:"麥卡托 Mercator",keep:"正形（保角）：局部形狀與方位正確，面積隨緯度膨脹（格陵蘭看起來和非洲差不多大）。緯度夾在 ±85° 以免 y→∞。",
+    fwd(lat,lon,lon0){const phi=clamp(lat,-85,85)*D2R;
+      return{x:normalizeLon(lon-lon0)*D2R,y:Math.log(Math.tan(Math.PI/4+phi/2)),visible:Math.abs(lat)<=85.5};},
+    inv(x,y,lon0){return{lat:(2*Math.atan(Math.exp(y))-Math.PI/2)*R2D,lon:normalizeLon(lon0+x*R2D)};}},
+  equirect:{name:"等距圓柱 Equirectangular",keep:"經緯度直接當座標：最簡單，赤道附近尚可，高緯度東西向嚴重拉伸。",
+    fwd(lat,lon,lon0){return{x:normalizeLon(lon-lon0)*D2R,y:lat*D2R,visible:true};},
+    inv(x,y,lon0){return{lat:clamp(y*R2D,-90,90),lon:normalizeLon(lon0+x*R2D)};}},
+  mollweide:{name:"莫爾威特 Mollweide",keep:"等積：任何區域面積比例正確（Tissot 橢圓面積處處相等），代價是邊緣形狀被壓扁。",
+    fwd(lat,lon,lon0){const th=mollTheta(lat*D2R);
+      return{x:(2*Math.SQRT2/Math.PI)*normalizeLon(lon-lon0)*D2R*Math.cos(th),y:Math.SQRT2*Math.sin(th),visible:true};},
+    inv(x,y,lon0){const s=clamp(y/Math.SQRT2,-1,1),th=Math.asin(s);
+      const lat=Math.asin(clamp((2*th+Math.sin(2*th))/Math.PI,-1,1))*R2D;
+      const c=Math.cos(th); if(Math.abs(c)<1e-9)return{lat,lon:lon0};
+      return{lat,lon:normalizeLon(lon0+(Math.PI*x/(2*Math.SQRT2*c))*R2D)};}},
+  robinson:{name:"羅賓森 Robinson（近似）",keep:"折衷型：不保面積也不保角，靠係數表插值讓世界地圖「看起來順眼」。本頁以標準 5° 係數表線性插值近似。",
+    fwd(lat,lon,lon0){const a=Math.abs(lat);
+      return{x:0.8487*robInterp(ROB_X,a)*normalizeLon(lon-lon0)*D2R,
+             y:1.3523*robInterp(ROB_Y,a)*Math.sign(lat),visible:true};},
+    inv(x,y,lon0){const target=clamp(Math.abs(y)/1.3523,0,1);
+      let lo=0,hi=90;for(let i=0;i<60;i++){const mid=(lo+hi)/2;
+        (robInterp(ROB_Y,mid)<target)?lo=mid:hi=mid;}
+      const lat=(lo+hi)/2*Math.sign(y||1);
+      return{lat,lon:normalizeLon(lon0+(x/(0.8487*robInterp(ROB_X,Math.abs(lat))))*R2D)};}},
+  azimuthal:{name:"方位等距 Azimuthal Equidistant",keep:"自中心出發的距離與方位皆正確（聯合國徽章即北極版）；離中心越遠形狀越扭曲，背面攤在外圈。",
+    fwd(lat,lon,lon0,lat0){const phi=lat*D2R,phi0=lat0*D2R,dl=normalizeLon(lon-lon0)*D2R;
+      const cosc=clamp(Math.sin(phi0)*Math.sin(phi)+Math.cos(phi0)*Math.cos(phi)*Math.cos(dl),-1,1);
+      const c=Math.acos(cosc),k=c<1e-9?1:c/Math.sin(c);
+      return{x:k*Math.cos(phi)*Math.sin(dl),
+             y:k*(Math.cos(phi0)*Math.sin(phi)-Math.sin(phi0)*Math.cos(phi)*Math.cos(dl)),visible:c<Math.PI-1e-6};},
+    inv(x,y,lon0,lat0){const rho=Math.hypot(x,y);if(rho<1e-12)return{lat:lat0,lon:lon0};
+      const c=rho,phi0=lat0*D2R;
+      const lat=Math.asin(clamp(Math.cos(c)*Math.sin(phi0)+(y*Math.sin(c)*Math.cos(phi0)/rho),-1,1))*R2D;
+      const lon=lon0+Math.atan2(x*Math.sin(c),rho*Math.cos(phi0)*Math.cos(c)-y*Math.sin(phi0)*Math.sin(c))*R2D;
+      return{lat,lon:normalizeLon(lon)};}},
+  orthographic:{name:"正射 Orthographic",keep:"像從無窮遠處看地球：只能看到半球，邊緣嚴重壓縮，但最有「地球儀」的真實感。背面不可見（已剔除）。",
+    fwd(lat,lon,lon0,lat0){const phi=lat*D2R,phi0=lat0*D2R,dl=normalizeLon(lon-lon0)*D2R;
+      const cosc=Math.sin(phi0)*Math.sin(phi)+Math.cos(phi0)*Math.cos(phi)*Math.cos(dl);
+      return{x:Math.cos(phi)*Math.sin(dl),
+             y:Math.cos(phi0)*Math.sin(phi)-Math.sin(phi0)*Math.cos(phi)*Math.cos(dl),visible:cosc>=0};},
+    inv(x,y,lon0,lat0){const rho=Math.hypot(x,y);if(rho>1)return null;
+      if(rho<1e-12)return{lat:lat0,lon:lon0};
+      const c=Math.asin(rho),phi0=lat0*D2R;
+      const lat=Math.asin(clamp(Math.cos(c)*Math.sin(phi0)+(y*Math.sin(c)*Math.cos(phi0)/rho),-1,1))*R2D;
+      const lon=lon0+Math.atan2(x*Math.sin(c),rho*Math.cos(phi0)*Math.cos(c)-y*Math.sin(phi0)*Math.sin(c))*R2D;
+      return{lat,lon:normalizeLon(lon)};}},
+  gnomonic:{name:"球心 Gnomonic",keep:"所有大圓（最短航線）都成直線；只能顯示不到半球，離中心越遠膨脹越劇烈，本頁在距中心約 83° 處截斷。",
+    fwd(lat,lon,lon0,lat0){const phi=lat*D2R,phi0=lat0*D2R,dl=normalizeLon(lon-lon0)*D2R;
+      const cosc=Math.sin(phi0)*Math.sin(phi)+Math.cos(phi0)*Math.cos(phi)*Math.cos(dl);
+      if(cosc<=0.12)return{x:0,y:0,visible:false};
+      return{x:Math.cos(phi)*Math.sin(dl)/cosc,
+             y:(Math.cos(phi0)*Math.sin(phi)-Math.sin(phi0)*Math.cos(phi)*Math.cos(dl))/cosc,visible:true};},
+    inv(x,y,lon0,lat0){const rho=Math.hypot(x,y);if(rho<1e-12)return{lat:lat0,lon:lon0};
+      const c=Math.atan(rho),phi0=lat0*D2R;
+      const lat=Math.asin(clamp(Math.cos(c)*Math.sin(phi0)+(y*Math.sin(c)*Math.cos(phi0)/rho),-1,1))*R2D;
+      const lon=lon0+Math.atan2(x*Math.sin(c),rho*Math.cos(phi0)*Math.cos(c)-y*Math.sin(phi0)*Math.sin(c))*R2D;
+      return{lat,lon:normalizeLon(lon)};}},
+  sinusoidal:{name:"正弦 Sinusoidal",keep:"等積且中央經線距離正確；離中央經線越遠、緯度越高，形狀越斜切（常用「中斷」版把海洋切開）。",
+    fwd(lat,lon,lon0){const phi=lat*D2R;
+      return{x:normalizeLon(lon-lon0)*D2R*Math.cos(phi),y:phi,visible:true};},
+    inv(x,y,lon0){const lat=clamp(y*R2D,-90,90),c=Math.cos(lat*D2R);
+      if(Math.abs(c)<1e-9)return{lat,lon:lon0};
+      return{lat,lon:normalizeLon(lon0+(x/c)*R2D)};}}
+};
+const PROJ_KEYS=Object.keys(PROJECTIONS);
+function project(key,lat,lon,lon0,lat0){
+  const p=PROJECTIONS[key]; if(!p)throw new Error("unknown projection "+key);
+  return p.fwd(lat,lon,lon0||0,lat0||0);
+}
+function inverse(key,x,y,lon0,lat0){
+  const p=PROJECTIONS[key]; if(!p)throw new Error("unknown projection "+key);
+  return p.inv(x,y,lon0||0,lat0||0);
+}
+/* Tissot indicatrix via numerical Jacobian w.r.t. local east/north arc length.
+   Singular values a>=b of J: area scale a*b, max angular deformation
+   2*asin((a-b)/(a+b)). */
+function tissot(key,lat,lon,lon0,lat0){
+  const h=1e-5; /* radians-ish step in degrees below */
+  const hd=h*R2D;
+  const pe=project(key,lat,lon+hd,lon0,lat0), pw=project(key,lat,lon-hd,lon0,lat0);
+  const pn=project(key,lat+hd,lon,lon0,lat0), ps=project(key,lat-hd,lon,lon0,lat0);
+  if(!pe.visible||!pw.visible||!pn.visible||!ps.visible)return null;
+  const cosphi=Math.max(Math.cos(lat*D2R),1e-6);
+  const j00=(pe.x-pw.x)/(2*h*cosphi), j10=(pe.y-pw.y)/(2*h*cosphi); /* d/dEast  */
+  const j01=(pn.x-ps.x)/(2*h),        j11=(pn.y-ps.y)/(2*h);        /* d/dNorth */
+  const E=j00*j00+j10*j10, G=j01*j01+j11*j11, F=j00*j01+j10*j11;
+  const tr=E+G, disc=Math.sqrt(Math.max(0,(E-G)*(E-G)+4*F*F));
+  const a=Math.sqrt(Math.max(0,(tr+disc)/2)), b=Math.sqrt(Math.max(0,(tr-disc)/2));
+  return{a,b,area:a*b,
+    maxAngularDeg:(a+b)>0?2*Math.asin(clamp((a-b)/(a+b),0,1))*R2D:0,
+    theta:0.5*Math.atan2(2*F,E-G)};
+}
+/* destination point on sphere: from (lat,lon) along bearing, angular dist dDeg */
+function destination(lat,lon,bearingDeg,dDeg){
+  const phi=lat*D2R,lam=lon*D2R,th=bearingDeg*D2R,d=dDeg*D2R;
+  const phi2=Math.asin(clamp(Math.sin(phi)*Math.cos(d)+Math.cos(phi)*Math.sin(d)*Math.cos(th),-1,1));
+  const lam2=lam+Math.atan2(Math.sin(th)*Math.sin(d)*Math.cos(phi),Math.cos(d)-Math.sin(phi)*Math.sin(phi2));
+  return{lat:phi2*R2D,lon:normalizeLon(lam2*R2D)};
+}
+
+/* ---- simplified coastline: hand-coded coarse polygons [lon,lat] ---- */
+const COASTLINES=[
+ {name:"北美洲",pts:[[-168,66],[-140,70],[-125,71],[-110,68],[-95,69],[-85,66],[-80,62],[-78,58],[-65,50],[-56,47],[-65,44],[-70,42],[-74,39],[-76,35],[-80,32],[-81,26],[-84,30],[-89,30],[-94,29],[-97,26],[-97,22],[-94,18],[-90,21],[-87,21],[-88,16],[-83,9],[-79,9],[-83,15],[-92,15],[-97,16],[-105,20],[-110,24],[-114,29],[-117,33],[-122,37],[-124,46],[-130,54],[-145,60],[-158,58],[-165,60]]},
+ {name:"格陵蘭",pts:[[-45,60],[-40,63],[-32,68],[-22,70],[-20,76],[-30,82],[-50,80],[-58,76],[-55,70],[-53,64]]},
+ {name:"南美洲",pts:[[-79,9],[-72,12],[-64,10],[-52,5],[-50,0],[-44,-3],[-35,-8],[-39,-15],[-40,-22],[-48,-26],[-52,-33],[-58,-39],[-65,-41],[-65,-45],[-68,-50],[-68,-55],[-71,-54],[-74,-48],[-73,-40],[-72,-30],[-70,-20],[-70,-15],[-75,-10],[-80,-5],[-80,1],[-77,4]]},
+ {name:"非洲",pts:[[-6,35],[10,37],[11,34],[20,32],[30,31],[34,28],[35,24],[38,20],[40,15],[43,12],[48,11],[51,12],[48,5],[42,-2],[40,-10],[36,-20],[33,-26],[28,-33],[20,-35],[17,-32],[14,-22],[13,-12],[9,-1],[9,4],[2,6],[-3,5],[-8,5],[-13,8],[-17,15],[-17,21],[-16,24],[-10,31]]},
+ {name:"歐亞大陸",pts:[[-9,43],[-2,44],[0,46],[-5,48],[0,50],[5,53],[8,55],[8,57],[18,56],[21,60],[25,60],[30,60],[28,66],[32,70],[45,68],[60,69],[75,72],[90,75],[105,77],[120,73],[135,72],[150,70],[165,69],[178,66],[170,60],[158,52],[150,45],[142,42],[140,36],[129,33],[122,31],[120,25],[110,20],[108,12],[104,8],[100,6],[98,10],[94,17],[91,22],[86,20],[80,15],[77,8],[72,20],[66,25],[61,25],[57,27],[52,29],[48,30],[50,25],[55,24],[59,22],[55,17],[45,12],[43,12],[39,20],[35,28],[34,31],[36,36],[30,36],[27,37],[23,36],[19,40],[15,38],[16,40],[12,44],[7,44],[3,43],[0,39],[-2,37],[-6,36],[-9,37]]},
+ {name:"東南亞島嶼",pts:[[95,5],[100,0],[104,-3],[109,-2],[113,1],[117,4],[119,0],[114,-3],[108,-6],[102,-4],[97,2]]},
+ {name:"日本",pts:[[130,31],[133,34],[137,35],[140,36],[141,40],[142,44],[140,45],[139,38],[136,35],[132,33]]},
+ {name:"英國",pts:[[-5,50],[-3,53],[-5,55],[-3,58],[-1,57],[1,52],[1,51]]},
+ {name:"澳洲",pts:[[113,-22],[114,-28],[115,-34],[118,-35],[124,-33],[130,-32],[136,-35],[140,-38],[145,-38],[150,-37],[153,-30],[153,-25],[151,-20],[146,-19],[143,-15],[142,-11],[140,-17],[136,-15],[136,-12],[132,-11],[126,-14],[122,-17],[117,-20]]},
+ {name:"紐西蘭",pts:[[167,-45],[172,-41],[174,-37],[176,-38],[174,-41],[169,-46]]},
+ {name:"南極洲（示意）",pts:[[-180,-72],[-120,-74],[-60,-70],[0,-70],[60,-68],[120,-67],[180,-72],[180,-85],[-180,-85]]}
+];
+
+/* ---- state + rendering ---- */
+const state={proj:"mercator",lon0:121,lat0:24,coast:true,graticule:true,tissot:true,pick:null};
+const $=id=>document.getElementById(id);
+const canvas=$("map");
+let ctx=null; try{ctx=canvas.getContext("2d");}catch(e){ctx=null;}
+let view=null; /* {scale,cx,cy} mapping projected -> canvas px */
+
+function computeView(){
+  let minX=1e9,maxX=-1e9,minY=1e9,maxY=-1e9;
+  for(let lat=-85;lat<=85;lat+=5)for(let lon=-180;lon<180;lon+=5){
+    const p=project(state.proj,lat,state.lon0+lon,state.lon0,state.lat0);
+    if(!p.visible||!isFinite(p.x)||!isFinite(p.y))continue;
+    if(state.proj==="gnomonic"&&(Math.abs(p.x)>2.6||Math.abs(p.y)>2.6))continue;
+    minX=Math.min(minX,p.x);maxX=Math.max(maxX,p.x);
+    minY=Math.min(minY,p.y);maxY=Math.max(maxY,p.y);
+  }
+  if(state.proj==="orthographic"){minX=-1;maxX=1;minY=-1;maxY=1;}
+  if(state.proj==="azimuthal"){minX=-Math.PI;maxX=Math.PI;minY=-Math.PI;maxY=Math.PI;}
+  const W=canvas.width,H=canvas.height,pad=18;
+  const s=Math.min((W-2*pad)/Math.max(maxX-minX,1e-6),(H-2*pad)/Math.max(maxY-minY,1e-6));
+  view={scale:s,cx:W/2-(minX+maxX)/2*s,cy:H/2+(minY+maxY)/2*s};
+  return view;
+}
+const toPx=p=>({x:view.cx+p.x*view.scale,y:view.cy-p.y*view.scale});
+
+/* draw a lat/lon polyline, subdividing and breaking on invisibility / wrap jumps */
+function strokePath(pts,close,fill){
+  let run=[];
+  const flush=()=>{
+    if(run.length>1){
+      ctx.beginPath();
+      run.forEach((q,i)=>i?ctx.lineTo(q.x,q.y):ctx.moveTo(q.x,q.y));
+      if(close&&fill){ctx.closePath();ctx.fill();}
+      if(close)ctx.closePath();
+      ctx.stroke();
+    }
+    run=[];
+  };
+  let prev=null;
+  for(let i=0;i<pts.length;i++){
+    const a=pts[i],b=pts[(i+1)%pts.length];
+    const last=(i===pts.length-1);
+    if(last&&!close){ /* just the final point */
+      const p=project(state.proj,a.lat,a.lon,state.lon0,state.lat0);
+      if(p.visible){const q=toPx(p);
+        if(prev&&Math.hypot(q.x-prev.x,q.y-prev.y)>canvas.width*0.45)flush();
+        run.push(q);}
+      break;
+    }
+    if(last&&close===false)break;
+    const dLat=b.lat-a.lat;let dLon=normalizeLon(b.lon-a.lon);
+    const steps=Math.max(1,Math.ceil(Math.max(Math.abs(dLat),Math.abs(dLon))/2));
+    for(let s2=0;s2<steps;s2++){
+      const lat=a.lat+dLat*s2/steps,lon=a.lon+dLon*s2/steps;
+      const p=project(state.proj,lat,lon,state.lon0,state.lat0);
+      if(!p.visible||!isFinite(p.x)||!isFinite(p.y)){flush();prev=null;continue;}
+      const q=toPx(p);
+      if(prev&&Math.hypot(q.x-prev.x,q.y-prev.y)>canvas.width*0.45)flush();
+      run.push(q);prev=q;
+    }
+    if(last)break;
+  }
+  flush();
+}
+function draw(){
+  computeView();
+  if(!ctx)return;
+  const W=canvas.width,H=canvas.height;
+  ctx.clearRect(0,0,W,H);
+  ctx.fillStyle="#0e2a44";ctx.fillRect(0,0,W,H);
+  if(state.graticule){
+    ctx.strokeStyle="rgba(120,180,255,0.35)";ctx.lineWidth=1;
+    for(let lon=-180;lon<180;lon+=15){
+      const pts=[];for(let lat=-85;lat<=85;lat+=5)pts.push({lat,lon:state.lon0+lon});
+      strokePath(pts,false,false);
+    }
+    for(let lat=-75;lat<=75;lat+=15){
+      const pts=[];for(let lon=-180;lon<=180;lon+=5)pts.push({lat,lon:state.lon0+lon});
+      strokePath(pts,false,false);
+    }
+    /* equator + central meridian highlighted */
+    ctx.strokeStyle="rgba(120,200,255,0.8)";
+    strokePath(Array.from({length:73},(_,i)=>({lat:0,lon:state.lon0-180+i*5})),false,false);
+  }
+  if(state.coast){
+    ctx.fillStyle="rgba(95,208,140,0.55)";ctx.strokeStyle="#b8f0c8";ctx.lineWidth=1.4;
+    for(const c of COASTLINES)
+      strokePath(c.pts.map(p=>({lon:p[0],lat:p[1]})),true,true);
+  }
+  if(state.tissot){
+    ctx.strokeStyle="#ffb454";ctx.lineWidth=1.6;ctx.fillStyle="rgba(255,180,84,0.18)";
+    for(let lat=-60;lat<=60;lat+=30)for(let k=0;k<12;k++){
+      const lon=state.lon0-180+k*30+15;
+      const c=project(state.proj,lat,lon,state.lon0,state.lat0);
+      if(!c.visible)continue;
+      const pts=[];for(let b=0;b<360;b+=10)pts.push(destination(lat,lon,b,7));
+      strokePath(pts,true,true);
+    }
+  }
+  if(state.pick){
+    const p=project(state.proj,state.pick.lat,state.pick.lon,state.lon0,state.lat0);
+    if(p.visible){const q=toPx(p);
+      ctx.fillStyle="#ff7a8a";ctx.beginPath();ctx.arc(q.x,q.y,6,0,7);ctx.fill();
+      ctx.strokeStyle="#fff";ctx.lineWidth=2;ctx.stroke();}
+  }
+}
+function fmt(v,d){return v==null||!isFinite(v)?"—":v.toFixed(d);}
+function showPick(lat,lon){
+  state.pick={lat,lon};
+  const t=tissot(state.proj,lat,lon,state.lon0,state.lat0);
+  $("stLatLon").textContent=fmt(Math.abs(lat),2)+"°"+(lat>=0?"N":"S")+" "+fmt(Math.abs(lon),2)+"°"+(lon>=0?"E":"W");
+  if(t){
+    $("stArea").textContent="×"+fmt(t.area,3);
+    $("stAB").textContent=fmt(t.a,3)+" / "+fmt(t.b,3);
+    $("stAng").textContent=fmt(t.maxAngularDeg,1)+"°";
+    $("readout").textContent="📍 "+$("stLatLon").textContent+"：面積比例尺 ×"+fmt(t.area,3)+
+      "，線比例尺 "+fmt(t.b,3)+"～"+fmt(t.a,3)+
+      (Math.abs(t.a-t.b)<0.01?"（近乎正形，形狀幾乎不變）":
+       Math.abs(t.area-1)<0.01?"（近乎等積）":"");
+  }else{
+    $("stArea").textContent=$("stAB").textContent=$("stAng").textContent="—";
+    $("readout").textContent="📍 "+$("stLatLon").textContent+"：此點在此投影下不可見或變形無法定義。";
+  }
+  draw();
+}
+function pickAtPx(px,py){
+  if(!view)computeView();
+  const x=(px-view.cx)/view.scale, y=(view.cy-py)/view.scale;
+  const inv=inverse(state.proj,x,y,state.lon0,state.lat0);
+  if(!inv||Math.abs(inv.lat)>90){$("readout").textContent="該處在地圖範圍之外（例如正射投影的背面）。";return null;}
+  showPick(clamp(inv.lat,-90,90),normalizeLon(inv.lon));
+  return state.pick;
+}
+function syncUI(){
+  $("selProj").value=state.proj;
+  $("rngLon").value=state.lon0;$("valLon").textContent=state.lon0+"°";
+  $("rngLat").value=state.lat0;$("valLat").textContent=state.lat0+"°";
+  $("chkCoast").checked=state.coast;$("chkGraticule").checked=state.graticule;$("chkTissot").checked=state.tissot;
+  $("projInfo").textContent=PROJECTIONS[state.proj].name+" — "+PROJECTIONS[state.proj].keep;
+  document.querySelectorAll("#projBtns button").forEach(b=>
+    b.setAttribute("aria-pressed",String(b.dataset.proj===state.proj)));
+}
+function setProjection(key){if(PROJECTIONS[key]){state.proj=key;syncUI();draw();
+  if(state.pick)showPick(state.pick.lat,state.pick.lon);}}
+function setCenter(lon,lat){state.lon0=clamp(Math.round(lon),-180,180);
+  if(lat!=null)state.lat0=clamp(Math.round(lat),-80,80);syncUI();draw();}
+
+/* build controls */
+const sel=$("selProj"),btnBox=$("projBtns");
+for(const k of PROJ_KEYS){
+  const o=document.createElement("option");o.value=k;o.textContent=PROJECTIONS[k].name;sel.appendChild(o);
+  const b=document.createElement("button");b.textContent=PROJECTIONS[k].name.split(" ")[0];
+  b.dataset.proj=k;b.setAttribute("aria-pressed","false");
+  b.addEventListener("click",()=>setProjection(k));btnBox.appendChild(b);
+}
+sel.addEventListener("change",()=>setProjection(sel.value));
+$("rngLon").addEventListener("input",e=>setCenter(+e.target.value));
+$("rngLat").addEventListener("input",e=>setCenter(state.lon0,+e.target.value));
+$("chkCoast").addEventListener("change",e=>{state.coast=e.target.checked;draw();});
+$("chkGraticule").addEventListener("change",e=>{state.graticule=e.target.checked;draw();});
+$("chkTissot").addEventListener("change",e=>{state.tissot=e.target.checked;draw();});
+$("btnTaiwan").addEventListener("click",()=>{setCenter(121,24);showPick(23.7,121);});
+$("btnReset").addEventListener("click",()=>{state.proj="mercator";state.coast=state.graticule=state.tissot=true;
+  setCenter(121,24);syncUI();showPick(23.7,121);});
+canvas.addEventListener("click",e=>{
+  const r=canvas.getBoundingClientRect();
+  const px=(e.clientX-r.left)*(canvas.width/Math.max(r.width,1));
+  const py=(e.clientY-r.top)*(canvas.height/Math.max(r.height,1));
+  pickAtPx(px,py);
+});
+syncUI();draw();showPick(23.7,121);
+
+window.__app={PROJECTIONS,PROJ_KEYS,COASTLINES,project,inverse,tissot,destination,
+  normalizeLon,mollTheta,robInterp,getState:()=>state,setProjection,setCenter,
+  pickAtPx,showPick,computeView,getView:()=>view,draw};
+</script>
+</body>
+</html>
